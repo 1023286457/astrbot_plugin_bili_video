@@ -9,6 +9,7 @@ import shutil
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
@@ -19,10 +20,13 @@ from astrbot.core.utils.session_waiter import SessionController, session_waiter
 from .bili import BiliApiError, BiliVideo, BiliVideoClient
 
 PLUGIN_NAME = "astrbot_plugin_bili_video"
-PLUGIN_VERSION = "1.0.2"
+PLUGIN_VERSION = "1.0.3"
 SUPPORTED_PLATFORMS = {"qq_official", "qq_official_webhook", "dingtalk", "aiocqhttp"}
 DINGTALK_PLATFORM = "dingtalk"
 SEARCH_LIST_SIZE = 10
+# 外部按钮唤起时认的动作名：random=随机热门，也认中文写法
+INTERLINK_RANDOM_ACTIONS = {"random", "刷视频", "随机视频", "bili", "video", "default", ""}
+INTERLINK_ACTIONS = {"random"}
 # 发送完成后延迟删除临时视频，给平台适配器留足上传时间。
 TEMP_DELETE_DELAY_SECONDS = 180.0
 # 启动/每次指令时清理超过 1 小时的遗留临时文件。
@@ -67,6 +71,14 @@ class BiliVideoPlugin(Star):
         self._prime_ffmpeg_path()
         self._cleanup_temp()
 
+        try:
+            from .webapi import register_web_apis
+
+            register_web_apis(context, self, PLUGIN_VERSION)
+            logger.info("[%s] WebUI 面板接口已注册：/overview", PLUGIN_NAME)
+        except Exception as exc:  # pragma: no cover - 面板不可用不影响刷视频
+            logger.warning("[%s] WebUI 面板接口注册失败：%s", PLUGIN_NAME, exc)
+
     def terminate(self) -> None:
         self._cleanup_temp(force=True)
 
@@ -96,6 +108,120 @@ class BiliVideoPlugin(Star):
         """返回钉钉发送模式：video / file。"""
         mode = str(self.config.get("dingtalk_send_mode", "video")).strip().lower()
         return "file" if mode in {"file", "文件"} else "video"
+
+    # ------------------------------------------------------------------
+    # 插件互联（本插件作为被唤起方；调不调由主插件决定）
+    # ------------------------------------------------------------------
+    def _flag(self, key: str, default: bool = True) -> bool:
+        value = self.config.get(key, default)
+        if isinstance(value, str):
+            return value.strip().lower() not in {"0", "false", "off", "no", "关"}
+        return bool(value)
+
+    def interlink_enabled(self) -> bool:
+        """是否允许主插件（QQ官机群管等）唤起本插件。"""
+        return self._flag("interlink_enabled", True)
+
+    def interlink_takeover(self) -> bool:
+        """外部唤起时是否由本插件接管这次事件（主插件不再补一句）。"""
+        return self._flag("interlink_takeover", True)
+
+    def interlink_cooldown(self) -> bool:
+        """外部唤起时是否同样受会话冷却限制。"""
+        return self._flag("interlink_cooldown", True)
+
+    # ------------------------------------------------------------------
+    # 面板读写（WebUI「插件互联配置」用）
+    # ------------------------------------------------------------------
+    INTERLINK_KEYS = ("interlink_enabled", "interlink_takeover", "interlink_cooldown")
+
+    def settings_snapshot(self) -> dict[str, Any]:
+        """面板展示用：三颗开关 + 几个只读参数。"""
+        return {
+            "interlink_enabled": self.interlink_enabled(),
+            "interlink_takeover": self.interlink_takeover(),
+            "interlink_cooldown": self.interlink_cooldown(),
+            "cooldown_seconds": self._int_cfg("cooldown_seconds", 20),
+            "max_duration_seconds": self._int_cfg("max_duration_seconds", 180),
+            "max_file_mb": self._int_cfg("max_file_mb", 90),
+            "popular_pages": self._int_cfg("popular_pages", 4),
+        }
+
+    def apply_settings(self, values: dict[str, Any]) -> dict[str, Any]:
+        """面板保存：把三颗开关写回插件配置并立刻生效（不重载插件）。"""
+        changed = {
+            key: bool(value)
+            for key, value in (values or {}).items()
+            if key in self.INTERLINK_KEYS
+        }
+        if not changed:
+            raise ValueError("没有可保存的配置项")
+
+        for key, value in changed.items():
+            try:
+                self.config[key] = value
+            except Exception:  # pragma: no cover - 配置对象异常时只影响落盘
+                pass
+        try:
+            saver = getattr(self.config, "save_config", None)
+            if callable(saver):
+                saver(changed)
+        except Exception as exc:  # pragma: no cover
+            logger.warning("[%s] 保存插件配置失败：%s", PLUGIN_NAME, exc)
+        logger.info(
+            "[%s] 插件互联开关已更新：%s",
+            PLUGIN_NAME,
+            " ".join(f"{key}={value}" for key, value in changed.items()),
+        )
+        return self.settings_snapshot()
+
+    def allow_external(self, source: str = "") -> bool:
+        """给主插件做预检查用：返回当前是否允许被外部唤起。"""
+        return self.interlink_enabled()
+
+    async def on_external_button(
+        self, event: AstrMessageEvent, action: str = "random", *, source: str = ""
+    ) -> bool:
+        """给主插件用的门面：把对方按钮的这一次点击交给本插件发一条视频。
+
+        主插件里的写法（放在它自己的按钮回调里）::
+
+            metadata = self.context.get_registered_star("astrbot_plugin_bili_video")
+            star = getattr(metadata, "star_cls", None)
+            if star is not None:
+                handled = await star.on_external_button(
+                    event, "random", source="astrbot_plugin_qq_group_manage"
+                )
+                if handled:
+                    event.stop_event()   # 本插件已发完，别让两边都回
+
+        :param action: ``random``（随机热门视频），也认「刷视频」「随机视频」等写法
+        :param source: 调用方插件名，仅用于日志
+        :return: True = 本插件已处理（调用方应 stop_event）；False = 没接管
+        """
+        name = (source or "").strip()[:64] or "unknown"
+        verb = (action or "random").strip().lower()
+        if verb in INTERLINK_RANDOM_ACTIONS:
+            verb = "random"
+        if verb not in INTERLINK_ACTIONS or not self.interlink_enabled():
+            logger.warning(
+                "[%s] 外部调用被忽略：来源=%s 动作=%s（面板「插件互联配置」关着）",
+                PLUGIN_NAME,
+                name,
+                action,
+            )
+            return False
+        try:
+            handled = await self._send_random(
+                event, respect_cooldown=self.interlink_cooldown()
+            )
+        except Exception:
+            logger.exception("[%s] 外部唤起失败（来源=%s）", PLUGIN_NAME, name)
+            return False
+        if handled and self.interlink_takeover():
+            event.stop_event()
+        logger.info("[%s] 插件互联：%s 唤起 %s", PLUGIN_NAME, name, verb)
+        return handled
 
     def _send_limit_mb(self, event: AstrMessageEvent) -> int:
         """钉钉文件模式使用独立的文件体积上限，其它情况使用视频上限。"""
@@ -284,13 +410,16 @@ class BiliVideoPlugin(Star):
         yield self._text_result(event, f"已切换到{label}")
         event.stop_event()
 
-    @filter.command("刷视频", alias={"随机视频"})
-    async def random_video_command(self, event: AstrMessageEvent) -> None:
-        platform = event.get_platform_name()
-        if platform not in SUPPORTED_PLATFORMS:
-            yield self._text_result(event, "此平台暂不支持刷视频。")
-            event.stop_event()
-            return
+    # ------------------------------------------------------------------
+    # 随机热门视频（指令与外部按钮共用一套逻辑）
+    # ------------------------------------------------------------------
+    async def _send_random(
+        self, event: AstrMessageEvent, *, respect_cooldown: bool = True
+    ) -> bool:
+        """随机挑一条 B站热门短视频发到当前会话；成功返回 True。"""
+        if event.get_platform_name() not in SUPPORTED_PLATFORMS:
+            await event.send(self._text_result(event, "此平台暂不支持刷视频。"))
+            return False
 
         umo = event.unified_msg_origin
         max_retries, _video_limit_mb, cooldown, download_timeout = (
@@ -299,11 +428,15 @@ class BiliVideoPlugin(Star):
         max_file_mb = self._send_limit_mb(event)
         self._cleanup_temp()
 
-        remaining = int(cooldown - (time.monotonic() - self._cooldowns.get(umo, 0.0)))
-        if remaining > 0:
-            yield self._text_result(event, f"刷视频冷却中，{remaining} 秒后再来~")
-            event.stop_event()
-            return
+        if respect_cooldown:
+            remaining = int(
+                cooldown - (time.monotonic() - self._cooldowns.get(umo, 0.0))
+            )
+            if remaining > 0:
+                await event.send(
+                    self._text_result(event, f"刷视频冷却中，{remaining} 秒后再来~")
+                )
+                return False
 
         tried: set[str] = set()
         last_error = ""
@@ -337,17 +470,43 @@ class BiliVideoPlugin(Star):
             self._last_bvid[umo] = video.bvid
             self._cooldowns[umo] = time.monotonic()
             try:
-                yield self._text_result(event, f"从B站给你刷到一个：{video.describe()}")
-                yield await self._video_chain(event, video, dest)
+                await event.send(
+                    self._text_result(event, f"从B站给你刷到一个：{video.describe()}")
+                )
+                await event.send(await self._video_chain(event, video, dest))
             finally:
-                asyncio.create_task(self._delayed_unlink(dest, TEMP_DELETE_DELAY_SECONDS))
-            event.stop_event()
-            return
+                asyncio.create_task(
+                    self._delayed_unlink(dest, TEMP_DELETE_DELAY_SECONDS)
+                )
+            return True
 
-        yield self._text_result(event, 
-            f"刷视频失败了：{last_error or '未知原因'}，稍后再试吧。"
+        await event.send(
+            self._text_result(
+                event, f"刷视频失败了：{last_error or '未知原因'}，稍后再试吧。"
+            )
         )
+        return False
+
+    @filter.command("刷视频", alias={"随机视频"})
+    async def random_video_command(self, event: AstrMessageEvent) -> None:
+        await self._send_random(event)
         event.stop_event()
+
+    # ------------------------------------------------------------- 按钮回调
+    # QQ官机群管菜单里的「B站刷视频」按钮：id 固定为 qqpanel-bili，data 为
+    # qqpanel:bili。QQ 交互回调取 button_id，缺失时退化为 button_data，
+    # 两个都认领，点一下等于刷一条。
+    @filter.button_action("qqpanel-bili")
+    async def button_group_manage_entry(self, event: AstrMessageEvent) -> None:
+        await self.on_external_button(
+            event, "random", source="astrbot_plugin_qq_group_manage"
+        )
+
+    @filter.button_action("qqpanel:bili")
+    async def button_group_manage_entry_data(self, event: AstrMessageEvent) -> None:
+        await self.on_external_button(
+            event, "random", source="astrbot_plugin_qq_group_manage"
+        )
 
     @filter.command("搜视频")
     async def search_video_command(self, event: AstrMessageEvent) -> None:

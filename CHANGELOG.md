@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 1.0.3 - 2026-12-12
+
+### 新增
+- 新增外部唤起入口 `on_external_button(event, "random", source="...")`：主插件（QQ官机群管等）可以用自己的按钮直接唤起本插件发一条随机热门视频，同进程直调、不需要接口和密钥。
+- 新增 `allow_external(source)` 预检查方法，主插件可以先问一句「允不允许被调」。
+- 新增玻璃风 WebUI 面板（`views/panel`）：插件互联配置三颗开关——允许外部调用、接管回复、外部唤起也走冷却，拨动即保存，不用重载插件。
+- 新增配置项 `interlink_enabled` / `interlink_takeover` / `interlink_cooldown`。
+
+### 调整
+- `/刷视频` 与外部按钮共用同一套随机发送逻辑（`_send_random`），冷却与去重行为保持一致。
+
 ## 1.0.2 - 2026-11-15
 
 ### 新增

@@ -52,5 +52,23 @@
     "type": "int",
     "default": 20,
     "hint": "同一会话两次 /刷视频 的最小间隔，防止刷屏触发 QQ 频控；只在发送成功后计时。"
+  },
+  "interlink_enabled": {
+    "description": "允许外部调用",
+    "type": "bool",
+    "default": true,
+    "hint": "允许主插件（QQ官机群管等）用它自己的按钮唤起本插件，同进程直调、不需要密钥。关掉后外部唤起一律拒绝。"
+  },
+  "interlink_takeover": {
+    "description": "接管回复",
+    "type": "bool",
+    "default": true,
+    "hint": "外部唤起时由本插件把视频发完并结束这次事件，主插件不再追加第二条回复。"
+  },
+  "interlink_cooldown": {
+    "description": "外部唤起也走冷却",
+    "type": "bool",
+    "default": true,
+    "hint": "打开后外部按钮同样受「同会话冷却」约束；关掉则按钮随时可点，但更容易触发 QQ 频控。"
   }
 }

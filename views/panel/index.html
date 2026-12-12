@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>B站刷视频 · 面板</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --card: rgba(255,255,255,.06);
+    --glass-border: rgba(255,255,255,.12);
+    --fg: #eef2ff;
+    --muted: #a5b0cc;
+    --faint: #7c88a8;
+    --accent: #5eead4;
+    --track: rgba(255,255,255,.14);
+    --g1: rgba(94,234,212,.55);
+    --g2: rgba(167,139,250,.55);
+  }
+  html[data-theme="light"] {
+    --bg: #eef2fb;
+    --card: rgba(255,255,255,.72);
+    --glass-border: rgba(15,23,42,.1);
+    --fg: #16203a;
+    --muted: #56617e;
+    --faint: #6b7694;
+    --track: rgba(15,23,42,.12);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 20px;
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    color: var(--fg);
+    background: radial-gradient(1200px 700px at 12% -10%, var(--g1), transparent 60%),
+                radial-gradient(900px 600px at 92% 0%, var(--g2), transparent 62%),
+                var(--bg);
+  }
+  .wrap { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  .top {
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 16px; border-radius: 18px;
+    background: var(--card); border: 1px solid var(--glass-border);
+    backdrop-filter: blur(14px);
+  }
+  .top .mark {
+    width: 40px; height: 40px; flex: 0 0 40px;
+    border-radius: 13px;
+    background: linear-gradient(140deg, rgba(94,234,212,.9), rgba(167,139,250,.9));
+    display: grid; place-items: center;
+    font-size: 17px; font-weight: 800; color: #06202a;
+  }
+  .top h1 { margin: 0 0 2px; font-size: 15.5px; font-weight: 700; letter-spacing: .2px; }
+  .top p { margin: 0; font-size: 11.5px; color: var(--faint); }
+  .top .ver { margin-left: auto; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .card {
+    padding: 16px; border-radius: 18px;
+    background: var(--card); border: 1px solid var(--glass-border);
+    backdrop-filter: blur(14px);
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .card-head h2 { margin: 0; font-size: 14.5px; font-weight: 700; }
+  .savestate { font-size: 11.5px; color: var(--faint); }
+  .savestate.ok { color: var(--accent); }
+  .savestate.bad { color: #fda4af; }
+  .field {
+    display: flex; align-items: center; gap: 12px;
+    padding: 11px 13px; border-radius: 15px;
+    background: rgba(255,255,255,.06);
+    border: 1px solid var(--glass-border);
+  }
+  html[data-theme="light"] .field { background: rgba(255,255,255,.62); }
+  .field .copy { flex: 1 1 auto; min-width: 0; }
+  .field .k { display: block; font-size: 12.5px; font-weight: 650; }
+  .field .tip { display: block; margin: 2px 0 0; font-size: 11px; color: var(--faint); line-height: 1.45; }
+  .switch {
+    width: 40px; height: 22px; flex: 0 0 40px;
+    padding: 0; position: relative;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    background: var(--track);
+    cursor: pointer;
+    transition: background .18s ease, border-color .18s ease;
+  }
+  .switch i {
+    position: absolute; top: 2px; left: 2px;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 2px 6px -2px rgba(2,6,23,.65);
+    transition: transform .18s ease;
+  }
+  .switch.on {
+    background: linear-gradient(140deg, rgba(94,234,212,.9), rgba(167,139,250,.9));
+    border-color: rgba(94,234,212,.7);
+  }
+  .switch.on i { transform: translateX(18px); }
+  .params { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .param {
+    padding: 11px 13px; border-radius: 14px;
+    background: rgba(255,255,255,.05);
+    border: 1px solid var(--glass-border);
+  }
+  html[data-theme="light"] .param { background: rgba(255,255,255,.55); }
+  .param b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+  .param span { display: block; margin-top: 2px; font-size: 11px; color: var(--faint); }
+  .note { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.6; }
+  .note code {
+    padding: 1px 5px; border-radius: 6px;
+    background: rgba(255,255,255,.1);
+    font-size: 11px;
+  }
+  .state { padding: 26px 12px; text-align: center; color: var(--muted); font-size: 12.5px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="mark">B</div>
+    <div>
+      <h1>B站刷视频</h1>
+      <p>随机热门短片 / 关键词搜索 · 可作为被唤起插件接入主插件按钮</p>
+    </div>
+    <span class="ver" id="ver">v—</span>
+  </header>
+
+  <div class="state" id="state">正在读取插件状态…</div>
+
+  <section class="card hidden" id="linkCard">
+    <div class="card-head">
+      <h2>插件互联配置</h2>
+      <span class="savestate" id="saveState">拨动开关即时保存</span>
+    </div>
+    <div class="field">
+      <div class="copy">
+        <span class="k">允许外部调用</span>
+        <span class="tip">主插件（QQ官机群管等）用它自己的按钮唤起本插件，同进程直调、不需要密钥</span>
+      </div>
+      <button class="switch on" id="swEnabled" type="button" role="switch" aria-checked="true" aria-label="允许外部调用"><i></i></button>
+    </div>
+    <div class="field">
+      <div class="copy">
+        <span class="k">接管回复</span>
+        <span class="tip">由本插件把视频发完并结束这次事件，主插件不再追加第二条回复</span>
+      </div>
+      <button class="switch on" id="swTakeover" type="button" role="switch" aria-checked="true" aria-label="接管回复"><i></i></button>
+    </div>
+    <div class="field">
+      <div class="copy">
+        <span class="k">外部唤起也走冷却</span>
+        <span class="tip">关闭后外部按钮随时可点，但更容易触发 QQ 频控</span>
+      </div>
+      <button class="switch on" id="swCooldown" type="button" role="switch" aria-checked="true" aria-label="外部唤起也走冷却"><i></i></button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="runtimeCard">
+    <div class="card-head">
+      <h2>当前参数</h2>
+      <span class="savestate">只读，改这些请到插件配置页</span>
+    </div>
+    <div class="params" id="params"></div>
+    <p class="note">
+      主插件调用方式：<code>on_external_button(event, "random", source="调用方插件名")</code>；
+      想先问一句能不能调，读 <code>allow_external("调用方插件名")</code>。
+      本插件只决定「允不允许被调」，调用谁由主插件自己的面板控制。
+    </p>
+  </section>
+</div>
+
+<script>
+(function () {
+  let bridge = window.AstrBotPluginPage || window.AstrBotPluginView || null;
+  const EP = "overview";
+  const $ = (id) => document.getElementById(id);
+  let busy = false;
+
+  // bridge SDK 由 dashboard 注入在页面最末，可能比本脚本晚执行
+  function whenBridge(timeout) {
+    return new Promise((resolve) => {
+      const found = window.AstrBotPluginPage || window.AstrBotPluginView || null;
+      if (found) { resolve(found); return; }
+      const started = Date.now();
+      const timer = setInterval(() => {
+        const ready = window.AstrBotPluginPage || window.AstrBotPluginView || null;
+        if (ready || Date.now() - started > timeout) {
+          clearInterval(timer);
+          resolve(ready || null);
+        }
+      }, 60);
+    });
+  }
+
+  function say(text, kind) {
+    const el = $("saveState");
+    el.textContent = text;
+    el.className = "savestate" + (kind ? " " + kind : "");
+  }
+
+  function setSwitch(btn, on) {
+    btn.classList.toggle("on", !!on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+  }
+
+  function paint(data) {
+    $("ver").textContent = "v" + (data.version || "—");
+    const link = data.interlink || {};
+    setSwitch($("swEnabled"), link.enabled !== false);
+    setSwitch($("swTakeover"), link.takeover !== false);
+    setSwitch($("swCooldown"), link.cooldown !== false);
+
+    const rt = data.runtime || {};
+    const rows = [
+      { label: "同会话冷却", value: rt.cooldown_seconds, unit: "秒" },
+      { label: "时长上限", value: rt.max_duration_seconds, unit: "秒" },
+      { label: "体积上限", value: rt.max_file_mb, unit: "MB" },
+      { label: "热门榜抓取", value: rt.popular_pages, unit: "页" },
+    ];
+    $("params").innerHTML = rows.map((r) =>
+      '<div class="param"><b>' + (r.value ?? "—") + (r.unit ? " " + r.unit : "") +
+      '</b><span>' + r.label + "</span></div>"
+    ).join("");
+
+    $("state").classList.add("hidden");
+    $("linkCard").classList.remove("hidden");
+    $("runtimeCard").classList.remove("hidden");
+  }
+
+  async function load() {
+    try {
+      if (!bridge) bridge = await whenBridge(5000);
+      let payload;
+      if (bridge) {
+        payload = await bridge.apiGet(EP);
+      } else {
+        const res = await fetch(
+          "/api/v1/plugins/extensions/astrbot_plugin_bili_video/" + EP,
+          { credentials: "include" }
+        );
+        payload = await res.json();
+      }
+      if (payload && payload.data && typeof payload.data === "object") payload = payload.data;
+      if (!payload || !payload.interlink) throw new Error("接口返回异常");
+      paint(payload);
+    } catch (err) {
+      const el = $("state");
+      el.textContent = "读取失败：" + ((err && err.message) || "未知错误");
+    }
+  }
+
+  async function save(values) {
+    if (busy) return;
+    busy = true;
+    say("保存中…");
+    try {
+      if (!bridge) bridge = await whenBridge(5000);
+      let res;
+      if (bridge) {
+        res = await bridge.apiPost("settings", { settings: values });
+      } else {
+        const r = await fetch(
+          "/api/v1/plugins/extensions/astrbot_plugin_bili_video/settings",
+          {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ settings: values }),
+          }
+        );
+        res = await r.json();
+      }
+      const body = res && res.data && typeof res.data === "object" ? res.data : res;
+      if (!res || res.status === "error" || !body) {
+        throw new Error((res && res.message) || "保存失败");
+      }
+      say("已保存", "ok");
+    } catch (err) {
+      say("保存失败：" + ((err && err.message) || "未知错误"), "bad");
+    } finally {
+      busy = false;
+    }
+  }
+
+  [["swEnabled", "interlink_enabled"], ["swTakeover", "interlink_takeover"], ["swCooldown", "interlink_cooldown"]]
+    .forEach(([id, key]) => {
+      $(id).addEventListener("click", () => {
+        const btn = $(id);
+        const next = !btn.classList.contains("on");
+        setSwitch(btn, next);
+        const values = {};
+        values[key] = next;
+        save(values);
+      });
+    });
+
+  whenBridge(5000).then((b) => { if (b) bridge = b; load(); });
+})();
+</script>
+</body>
+</html>

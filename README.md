@@ -6,14 +6,14 @@
 
 **B站刷视频插件：发 `/刷视频` 从 B站热门榜随机发一个短视频，或用 `/搜视频 关键词` 搜索后按序号发送到当前会话。**
 
-[![版本 1.0.2](https://img.shields.io/badge/版本-1.0.2-89b4fa.svg)](CHANGELOG.md)
+[![版本 1.0.3](https://img.shields.io/badge/版本-1.0.3-89b4fa.svg)](CHANGELOG.md)
 [![License: CC BY-NC-ND 4.0](https://img.shields.io/badge/License-CC%20BY--NC--ND%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-nd/4.0/)
 [![作者 简单么么熊](https://img.shields.io/badge/作者-简单么么熊-f5b7c7.svg)](https://github.com/1023286457)
 [![QQ群 1081896895](https://img.shields.io/badge/QQ群-1081896895-12B7F5.svg)](https://qm.qq.com/q/LWmwpA9kuk)
 
 <img src="https://count.getloli.com/@1023286457_bili_video?name=1023286457_bili_video&amp;theme=green&amp;padding=7&amp;offset=0&amp;align=top&amp;scale=1&amp;pixelated=1&amp;darkmode=auto" alt="访问计数" />
 
-[功能总览](#overview) · [安装](#install) · [指令](#commands) · [配置项](#config) · [支持平台](#platforms) · [工作原理](#how) · [已知限制](#limits) · [更新日志](CHANGELOG.md)
+[功能总览](#overview) · [安装](#install) · [指令](#commands) · [配置项](#config) · [支持平台](#platforms) · [插件互连](#interlink) · [工作原理](#how) · [已知限制](#limits) · [更新日志](CHANGELOG.md)
 
 </div>
 
@@ -29,6 +29,8 @@
 - 无需 yt-dlp、无需 ffmpeg（QQ 官方路径）
 - 无第三方 Python 依赖
 - 支持 QQ 官方、aiocqhttp / OneBot、钉钉
+- 自带玻璃风 WebUI 面板（`B站刷视频面板`），三颗开关拨动即存，不用重载插件
+- 可以接入主插件（如 QQ官机群管）的聊天菜单按钮，见 [插件互连](#interlink)
 
 ---
 
@@ -75,6 +77,11 @@ data/plugins/astrbot_plugin_bili_video
 | `max_retries` | 3 | 刷视频解析/下载失败时自动换片重试次数 |
 | `download_timeout_seconds` | 120 | 下载超时 |
 | `cooldown_seconds` | 20 | 同会话冷却（刷视频/搜视频共用），防止刷屏触发 QQ 频控（仅成功后计时） |
+| `interlink_enabled` | `true` | 允许外部调用：主插件（如 QQ官机群管）能否唤起本插件发视频 |
+| `interlink_takeover` | `true` | 接管回复：外部唤起时由本插件把视频发完并结束事件，主插件不再补一句 |
+| `interlink_cooldown` | `true` | 外部唤起也走冷却：关掉后按钮随时可点，但更容易触发 QQ 频控 |
+
+后三项也可以在 WebUI 面板里拨动，保存后立即生效、不用重载插件。
 
 ---
 
@@ -89,6 +96,52 @@ data/plugins/astrbot_plugin_bili_video
 | 钉钉 | 默认发送原生视频消息，需要适配器用 ffmpeg 抽封面：**插件会自动准备 ffmpeg**（pip 依赖 `imageio-ffmpeg` 自带各平台静态 ffmpeg，装插件时自动安装，无需系统安装、无需管理员权限）；自动准备不可用时自动降级为文件消息（mp4 文件卡片，钉钉内可直接预览播放）。也可以发送 `/切换发送模式` 固定切换为文件模式 |
 
 其他平台回复「此平台暂不支持刷视频」。
+
+---
+
+<a id="interlink"></a>
+
+## 🔌 插件互连（作为被唤起插件）
+
+本插件可以被主插件当按钮用：主插件（例如 **QQ官机群管**）在它的聊天菜单里放一枚「B站刷视频」按钮，点一下由本插件随机发一条视频。
+
+分工是单向的：**调谁由主插件决定，本插件只决定「允不允许被调」**。同进程直调，不走 HTTP、不需要接口地址或密钥。
+
+### 面板上的三颗开关
+
+**AstrBot WebUI → 插件 → B站刷视频 → 可视化视图 → B站刷视频面板**：
+
+| 开关 | 默认 | 作用 |
+| --- | --- | --- |
+| 允许外部调用 | 开 | 关掉后主插件再点也不会发视频，只在本插件日志里留一条 warning |
+| 接管回复 | 开 | 开：本插件发完就结束这次事件，主插件不会补一句「已处理」；关：主插件可以自己再接一层话术 |
+| 外部唤起也走冷却 | 开 | 开：和 `/刷视频` 共用同一个会话冷却；关：按钮随时可点，但更容易踩 QQ 频控 |
+
+拨动即保存，写回插件配置并当场生效，不需要重载插件。
+
+### 主插件怎么调
+
+```python
+metadata = context.get_registered_star("astrbot_plugin_bili_video")
+star = getattr(metadata, "star_cls", None)
+if star is not None:
+    if star.allow_external("astrbot_plugin_qq_group_manage"):   # 可选预检查
+        handled = await star.on_external_button(
+            event, "random", source="astrbot_plugin_qq_group_manage"
+        )
+        if handled:
+            event.stop_event()   # 本插件已发完，别再重复回复
+```
+
+- `action`：目前只有 `random`（随机热门视频），也认「刷视频」「随机视频」等中文写法；
+- `source`：调用方插件名，只用于日志；
+- 返回值：`True` = 本插件已处理，调用方应当 `stop_event()`；`False` = 没接管（被关掉、冷却中或失败）。
+
+### QQ 官方按钮的认领
+
+QQ 官方键盘的点击会先走 AstrBot 的事件管线，所以本插件自己登记了两个 `action_id`：`qqpanel-bili` 与 `qqpanel:bili`（前者是群管按钮的 id，后者是它的 data）。群管那边不认领这枚按钮，事件最终落到本插件的处理器上。
+
+钉钉走群管的跨平台分发，由群管直接调用上面的 `on_external_button`。
 
 ---
 
